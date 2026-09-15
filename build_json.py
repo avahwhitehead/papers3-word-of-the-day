@@ -50,6 +50,10 @@ class WordInfo:
 	def add_example(self, example: str):
 		self.examples.append(example)
 
+	def replace_definition(self, definition: str):
+		self.definitions.clear()
+		self.definitions.append(definition)
+
 
 def populate_dictionary_definitions(dictionary_path: str, words: dict[str, WordInfo]) -> None:
 	with open(dictionary_path) as dictionary_file:
@@ -70,7 +74,7 @@ def populate_dictionary_definitions(dictionary_path: str, words: dict[str, WordI
 
 			if definition:
 				if len(word_info.definitions) == 0 or (len(definition) > len(word_info.definitions[0])):
-					word_info.add_definition(definition)
+					word_info.replace_definition(definition)
 
 			if not word_info.part_of_speech:
 				word_info.part_of_speech = part_of_speech
