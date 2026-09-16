@@ -43,7 +43,7 @@ SCREEN_HEIGHT = None
 class Config:
     def __init__(self):
         self.timezone = 'GMT+0'
-        self.word_refresh_period_seconds = 1800
+        self.word_refresh_period_seconds = 3600
         self.wifi_credentials = {}
 
     def load(self):
@@ -1162,7 +1162,7 @@ async def main():
     )
 
     battery_display_task = asyncio.create_task(
-        run_periodically(period_ms = 5000, method = battery_display_loop)
+        run_periodically(period_ms = 30_000, method = battery_display_loop)
     )
 
     touch_events_task = asyncio.create_task(

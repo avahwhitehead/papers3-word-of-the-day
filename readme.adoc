@@ -47,7 +47,7 @@ If these are not provided, the following defaults will apply:
 |`GMT+0`
 
 |`WORD_REFRESH_PERIOD_SECONDS`
-|`1800`
+|`3600`
 
 |`WIFI`
 |`{}` (no SSIDs)
