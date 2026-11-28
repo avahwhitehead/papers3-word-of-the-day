@@ -174,6 +174,7 @@ class UserInterface:
         self.width = width
         self.height = height
 
+
     def add_title_bar(self):
         self.title_bar = TitleBar(
             ui = self,
@@ -184,7 +185,6 @@ class UserInterface:
             initial_time = time.localtime(),
             initial_coords = (self.width, self.height)
         )
-        self.add_element(self.title_bar)
 
     def add_element(self, element):
         self._all_elements.append(element)
@@ -196,6 +196,8 @@ class UserInterface:
         self._all_elements.remove(element)
 
     def trigger_touch_events(self):
+        M5.Display.startWrite()
+
         for touch_index in range(M5.Touch.getCount()):
             (deltaX, deltaY, distanceX, distanceY, isPressed, wasPressed, wasClicked, isReleased, wasReleased, isHolding, wasHold) = M5.Touch.getDetail(touch_index)
 
@@ -206,9 +208,13 @@ class UserInterface:
             touch_y = M5.Touch.getY()
 
             if not self.title_bar is None:
+                M5.Display.startWrite()
                 self.title_bar.set_coords(touch_x, touch_y)
+                M5.Display.endWrite()
 
             self.trigger_onclick_event(touch_x, touch_y)
+
+        M5.Display.endWrite()
 
 
     def trigger_onclick_event(self, point_x, point_y):
@@ -235,6 +241,11 @@ class UserInterface:
         if not was_triggered:
             event_args.sender = self
             self.background_onclick.trigger(event_args)
+
+
+    def redraw(self):
+        for element in self._all_elements:
+            element.redraw()
 
 
 """
@@ -277,8 +288,10 @@ Provides OnClick event handling.
 class EventRectangle(_EventElement):
     rectangle = None
 
-    def __init__(self, x, y, width, height, bg_color):
+    def __init__(self, ui, x, y, width, height, bg_color):
         super().__init__(x, y, width, height)
+
+        self.bg_color = bg_color
 
         self.rectangle = M5.Widgets.Rectangle(
             x, y,
@@ -287,6 +300,9 @@ class EventRectangle(_EventElement):
             bg_color,
         )
 
+        ui.add_element(self)
+        self.redraw()
+
     def set_size(self, width, height):
         self.rectangle.setSize(w = width, h = height)
 
@@ -294,7 +310,12 @@ class EventRectangle(_EventElement):
         self.height = height
 
     def redraw(self):
-        self.rectangle.setVisible(True)
+        self.rectangle = M5.Widgets.Rectangle(
+            x, y,
+            width, height,
+            self.bg_color,
+            self.bg_color,
+        )
 
 
 """
@@ -312,13 +333,18 @@ class EventLabel(_EventElement):
 
     text = None
     font = None
+    scale = None
 
     _text_alignment = None
 
-    def __init__(self, text, x, y, scale, fg_color, bg_color, font, align):
+    def __init__(self, ui, text, x, y, scale, fg_color, bg_color, font, align):
         self.font = font
         self.text = text
         self._text_alignment = align
+
+        self.scale = scale
+        self.fg_color = fg_color
+        self.bg_color = bg_color
 
         text_width = M5.Display.textWidth(self.text, self.font)
         line_height = M5.Display.fontHeight(self.font)
@@ -337,37 +363,36 @@ class EventLabel(_EventElement):
             font,
         )
 
+        ui.add_element(self)
+        self.redraw()
+
 
     def set_text(self, text, x = None, y = None):
         self.text = text
         x = x or self.base_x
         y = y or self.base_y
-        self._set_coords(x, y)
 
-        self.label.setCursor(x = self.x, y = self.y)
-        self.label.setText(str(text))
+        self._set_coords(x, y)
 
         self.width = M5.Display.textWidth(self.text, self.font)
         self.height = M5.Display.fontHeight(self.font)
 
 
     def set_position(self, x, y):
-        self._set_coords(x, y)
-
-        self.label.setCursor(x = self.x, y = self.y)
-        self.label.setText(str(self.text))
-
-        self.width = M5.Display.textWidth(self.text, self.font)
-        self.height = M5.Display.fontHeight(self.font)
-
-
-    def set_visible(self, visible = True):
-        self.label.setVisible(visible)
+        self.set_text(self.text, x, y)
 
 
     def redraw(self):
-        self.set_visible(True)
+        self.label.setVisible(False)
 
+        self.label = M5.Widgets.Label(
+            self.text,
+            self.x, self.y,
+            self.scale,
+            self.fg_color,
+            self.bg_color,
+            self.font,
+        )
 
     def contains_point(self, x, y):
         x -= self.x
@@ -383,15 +408,18 @@ class EventLabel(_EventElement):
     def _set_coords(self, x, y):
         text_width = M5.Display.textWidth(self.text, self.font)
 
+        self.base_x = x
+        self.base_y = y
+
         if self._text_alignment == 'left':
-            self.x = x
-            self.y = y
+            self.x = self.base_x
+            self.y = self.base_y
         elif self._text_alignment == 'centre':
-            self.x = x - (text_width // 2)
-            self.y = y
+            self.x = self.base_x - (text_width // 2)
+            self.y = self.base_y
         elif self._text_alignment == 'right':
-            self.x = x - text_width
-            self.y = y
+            self.x = self.base_x - text_width
+            self.y = self.base_y
         else:
             raise Exception(f"Unknown horizontal alignment: '{self._text_alignment}'")
 
@@ -415,7 +443,11 @@ class WrappingLabel(_EventElement):
 
     _text_wrapper = None
 
-    def __init__(self, text, x, y, scale, fg_color, bg_color, font, max_width_pixels, align):
+    _ui = None
+
+    _text = None
+
+    def __init__(self, ui, text, x, y, scale, fg_color, bg_color, font, max_width_pixels, align):
         self._text_wrapper = _TextWrapper()
 
         super().__init__(x, y, None, None)
@@ -431,21 +463,16 @@ class WrappingLabel(_EventElement):
 
         self._labels = []
 
+        self._ui = ui
+        self._ui.add_element(self)
+
         self.set_text(text)
+
+        self.redraw()
 
 
     def contains_point(self, x, y):
         return any(label.contains_point(x, y) for label in self._labels)
-
-
-    def redraw(self):
-        for l in self._labels:
-            l.redraw()
-
-
-    def set_visible(self, visible):
-        for l in self._labels:
-            l.set_visible(False)
 
 
     def set_max_width(self, max_width_pixels):
@@ -461,27 +488,27 @@ class WrappingLabel(_EventElement):
         self.x = x or self.x
         self.y = y or self.y
 
-        split_lines = list(self._text_wrapper.split_text_to_lines(text, self.font, self.max_width_pixels))
+        line_height = M5.Display.fontHeight(self.font)
+        self._text = list(self._text_wrapper.split_text_to_lines(text, self.font, self.max_width_pixels))
 
-        self._assign__labels(split_lines)
+        self.height = line_height * len(self._text)
+        self.width = self.max_width_pixels
 
 
-    def _assign__labels(self, lines):
+    def redraw(self):
         line_height = M5.Display.fontHeight(self.font)
 
         while len(self._labels) > 0:
             label = self._labels.pop(0)
-            label.set_visible(False)
+            self._ui.remove_element_or_none(label)
 
-        for i, j in enumerate(lines):
-            self._create_label(lines[i], self.x, self.y + (i * line_height))
-
-        self.height = line_height * len(self._labels)
-        self.width = self.max_width_pixels
+        for i, j in enumerate(self._text):
+            self._create_label(self._text[i], self.x, self.y + (i * line_height))
 
 
     def _create_label(self, text, x_pos, y_pos):
         label = EventLabel(
+            self._ui,
             text,
             x_pos,
             y_pos,
@@ -527,16 +554,17 @@ class TitleBar:
 
         # Create background rectangle
         self.background_rectangle = EventRectangle(
+            ui,
             self.x,
             self.y,
             self.width,
             self.height,
             bg_color,
         )
-        ui.add_element(self.background_rectangle)
 
         # Create coords label on the left
         self.event_label_coords = EventLabel(
+            ui,
             self._format_coords_for_display(*initial_coords),
             self.x,
             0,
@@ -546,10 +574,10 @@ class TitleBar:
             font,
             align = 'left'
         )
-        ui.add_element(self.event_label_coords)
 
         # Create time label in the middle
         self.event_label_time = EventLabel(
+            ui,
             self._format_time_for_display(initial_time),
             int((self.x + self.width) // 2),
             0,
@@ -559,10 +587,10 @@ class TitleBar:
             font,
             align = 'centre'
         )
-        ui.add_element(self.event_label_time)
 
         # Create battery label on the right
         self.event_label_battery = EventLabel(
+            ui,
             "NA%",
             self.x + self.width,
             0,
@@ -572,14 +600,18 @@ class TitleBar:
             font,
             align = 'right'
         )
-        ui.add_element(self.event_label_battery)
+
+        ui.add_element(self)
+
+        self.redraw()
 
 
     def set_battery_percentage(self, battery_level):
         self.event_label_battery.set_text(self._format_battery_level_for_display(battery_level))
 
         if battery_level != self._cur_battery_level:
-            self.redraw()
+            self._redraw_with_write_wrapping()
+
         self._cur_battery_level = battery_level
 
 
@@ -591,7 +623,8 @@ class TitleBar:
         self.event_label_coords.set_text(self._format_coords_for_display(point_x, point_y))
 
         if point_x != self._cur_coords_x and point_y != self._cur_coords_y:
-            self.redraw()
+            self._redraw_with_write_wrapping()
+
         self._cur_coords_x = point_x
         self._cur_coords_y = point_y
 
@@ -606,7 +639,8 @@ class TitleBar:
         self.event_label_time.set_text(time_str)
 
         if time_str != self._cur_time:
-            self.redraw()
+            self._redraw_with_write_wrapping()
+
         self._cur_time = time_str
 
 
@@ -622,3 +656,7 @@ class TitleBar:
         self.event_label_battery.redraw()
         self.event_label_time.redraw()
 
+    def _redraw_with_write_wrapping(self):
+        M5.Display.startWrite()
+        self.redraw()
+        M5.Display.endWrite()

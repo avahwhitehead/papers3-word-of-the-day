@@ -315,6 +315,15 @@ class State:
     def __init__(self):
         self.last_word_refresh_time = 0
 
+        # Load the word dictionary into memory
+        self.word_store = WordStore()
+
+        self.config = Config()
+        self.config.load()
+
+        self.battery_monitor = BatteryMonitor()
+        self.wifi = WifiHelper(self.config)
+
 state = State()
 
 
@@ -328,16 +337,28 @@ state = State()
 def choose_and_display_next_word() -> bool:
     global state
 
-    # Clear the screen
+    print("choose_and_display_next_word")
+
+    random_word = state.word_store.next_word()
+    state.last_word_refresh_time = time.time()
+
+    definition_text = '\n'.join(random_word.definitions)
+    usages_text = '\n'.join(random_word.examples)
+    if len(usages_text) == 0:
+        usages_text = "N/A"
+
     M5.Display.clear(0xffffff)
 
-    # Redraw the title bar
-    state.ui.title_bar.redraw()
+    M5.Display.startWrite()
 
-    # Redraw the Next button
-    state.label_next_button.redraw()
+    state.label_word.set_text(random_word.word)
+    state.label_definition.set_text(definition_text)
+    state.label_usage_title.set_position(state.label_usage_title.base_x, state.label_definition.y + state.label_definition.height)
+    state.label_usages.set_text(usages_text, state.label_usages.x, state.label_usage_title.y + state.label_usage_title.height)
 
-    setup_ui()
+    state.ui.redraw()
+
+    M5.Display.endWrite()
 
     return True
 
@@ -356,6 +377,14 @@ def format_datetime(localtime):
 def setup_ui():
     global state
 
+    #End Write first in case there is one pending
+    M5.Display.endWrite()
+
+    M5.Display.startWrite()
+
+    # Initialise the UI component
+    state.ui = avahw_display.UserInterface(0, 0, M5.Display.width(), M5.Display.height())
+
     screen_width = M5.Display.width()
     screen_height = M5.Display.height()
 
@@ -372,8 +401,8 @@ def setup_ui():
         state.ui.add_title_bar()
 
     # Label to display the current word
-    state.ui.remove_element_or_none(state.label_word)
     state.label_word = avahw_display.EventLabel(
+        state.ui,
         random_word.word,
         int(screen_width // 2),
         state.ui.title_bar.height + 5,
@@ -383,14 +412,13 @@ def setup_ui():
         M5.Widgets.FONTS.Montserrat48,
         align = 'centre'
     )
-    state.ui.add_element(state.label_word)
 
     # Label to display the definition(s) of the word
-    state.ui.remove_element_or_none(state.label_definition)
     state.label_definition = avahw_display.WrappingLabel(
+        state.ui,
         definition_text,
         int(screen_width // 2),
-        state.ui.title_bar.height + state.label_word.height + 5,
+        state.label_word.base_y + state.label_word.height + 5,
         1.0,
         0x000000,
         0xffffff,
@@ -398,31 +426,26 @@ def setup_ui():
         screen_width,
         align = 'centre'
     )
-    state.ui.add_element(state.label_definition)
 
-    # Calculate the new Y position of the "Usages" word label
-    new_usages_label_y_position = state.label_definition.y + state.label_definition.height
-
-    # "Usage Example" Label
-    state.ui.remove_element_or_none(state.label_usage_title)
+    # "Usages" Label
     state.label_usage_title = avahw_display.EventLabel(
+        state.ui,
         'Usages',
         int(screen_width // 2),
-        new_usages_label_y_position,
+        state.label_definition.y + state.label_definition.height,
         1.0,
         0x000000,
         0xffffff,
         M5.Widgets.FONTS.Montserrat40,
         align = 'centre'
     )
-    state.ui.add_element(state.label_usage_title)
 
     # Label to display the usages(s) of the word
-    state.ui.remove_element_or_none(state.label_usages)
     state.label_usages = avahw_display.WrappingLabel(
+        state.ui,
         usages_text,
         int(screen_width // 2),
-        new_usages_label_y_position + state.label_usage_title.height,
+        state.label_usage_title.y + state.label_usage_title.height,
         1.0,
         0x000000,
         0xffffff,
@@ -430,35 +453,26 @@ def setup_ui():
         screen_width,
         align = 'centre'
     )
-    state.ui.add_element(state.label_usages)
 
     # Label acting as the "next word" button
-    if state.label_next_button is None:
-        state.label_next_button = avahw_display.EventLabel(
-            "Next",
-            screen_width,
-            screen_height - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
-            1.0,
-            0xffffff,
-            0x999999,
-            M5.Widgets.FONTS.Montserrat40,
-            align = 'right'
-        )
-        state.ui.add_element(state.label_next_button)
-        state.label_next_button.onclick.subscribe(on_next_word_click)
+    state.label_next_button = avahw_display.EventLabel(
+        state.ui,
+        "Next",
+        screen_width,
+        screen_height - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
+        1.0,
+        0xffffff,
+        0x888888,
+        M5.Widgets.FONTS.Montserrat40,
+        align = 'right'
+    )
+    state.label_next_button.onclick.subscribe(on_next_word_click)
+
+    M5.Display.endWrite()
 
 
 def setup():
     global state
-
-    # Load the word dictionary into memory
-    state.word_store = WordStore()
-
-    state.config = Config()
-    state.config.load()
-
-    state.battery_monitor = BatteryMonitor()
-    state.wifi = WifiHelper(state.config)
 
     # Basic setup
     M5.begin()
@@ -466,9 +480,6 @@ def setup():
     M5.Display.setRotation(1)
 
     M5.Display.setBrightness(100)
-
-    # Initialise the UI component
-    state.ui = avahw_display.UserInterface(0, 0, M5.Display.width(), M5.Display.height())
 
     setup_ui()
 
