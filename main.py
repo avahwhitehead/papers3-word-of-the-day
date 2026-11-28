@@ -8,31 +8,11 @@ import random
 import sys
 import time
 
+import avahw_display
+
 from hardware import RTC
 
 print("Running version:", sys.version)
-
-# UI Elements
-ui = None
-title_bar = None
-label_word = None
-label_definition = None
-label_next_button = None
-label_usage_title = None
-label_usages = None
-
-# Helpers
-battery_monitor = None
-config = None
-wifi = None
-word_store = None
-
-# State
-last_word_refresh_time = 0
-
-SCREEN_WIDTH = None
-SCREEN_HEIGHT = None
-
 
 # ================================
 # ================================
@@ -125,9 +105,7 @@ class WifiHelper:
     _credentials = None
     _wlan_sta = None
 
-    def __init__(self):
-        global config
-
+    def __init__(self, config):
         self._credentials = config.wifi_credentials
 
         self._wlan_sta = network.WLAN(network.STA_IF)
@@ -190,498 +168,6 @@ class WifiHelper:
         except Exception:
             pass
 
-
-# ================================
-# ================================
-# Event Classes
-# ================================
-# ================================
-
-class EventArgs:
-    sender = None
-
-    def __init__(self, sender):
-        self.sender = sender
-
-class TouchEventArgs(EventArgs):
-    point_x = None
-    point_y = None
-
-    def __init__(self, sender, point_x, point_y):
-        super().__init__(sender)
-
-        self.point_x = point_x
-        self.point_y = point_y
-
-class EventResponse:
-    event_triggered = False
-    prevent_propagation = False
-
-    def __init__(self):
-        self.event_triggered = False
-        self.prevent_propagation = False
-
-"""
-Abstraction class handling registering and triggering event handlers.
-Each controller may have a conditional trigger, triggering event handlers only if this returns True.
-"""
-class EventController:
-    event_handlers = None
-
-    trigger_conditional = None
-
-    def __init__(self, trigger_conditional = None):
-        self.event_handlers = []
-        self.trigger_conditional = trigger_conditional
-
-    def subscribe(self, event_handler):
-        self.event_handlers.append(event_handler)
-
-    def trigger(self, event_args):
-        response = EventResponse()
-
-        if self.trigger_conditional is not None:
-            if not self.trigger_conditional(event_args):
-                return response
-
-        response.event_triggered = True
-
-        for handler in self.event_handlers:
-            if handler(event_args):
-                response.prevent_propagation = True
-                break
-
-        return response
-
-# ================================
-# ================================
-# Custom UI Elements
-# ================================
-# ================================
-
-
-"""
-Abstraction class representing the user interface, primarily for the purpose of centralised event handling.
-"""
-class UserInterface:
-    all_elements = None
-
-    background_onclick = None
-
-    def __init__(self):
-        self.all_elements = []
-
-        self.background_onclick = EventController(lambda x: True)
-
-    def add_element(self, element):
-        self.all_elements.append(element)
-
-    def remove_element_or_none(self, element):
-        if element is None:
-            return
-
-        self.all_elements.remove(element)
-
-    def trigger_onclick_event(self, point_x, point_y):
-        was_triggered = False
-
-        event_args = TouchEventArgs(None, point_x, point_y)
-
-        for element in self.all_elements:
-            # Skip UI elements without an onclick event handler
-            if not hasattr(element, 'onclick'): continue
-
-            # Trigger the event
-            event_args.sender = element
-            response = element.onclick.trigger(event_args)
-
-            # Mark this event as actioned so the background doesn't also trigger
-            was_triggered = was_triggered or response.event_triggered
-
-            # End here if required
-            if response.prevent_propagation:
-                return
-
-        # Trigger the background event if no other events were triggered
-        if not was_triggered:
-            event_args.sender = self
-            self.background_onclick.trigger(event_args)
-
-
-class EventElement:
-    x = 0
-    y = 0
-    width = 0
-    height = 0
-
-    onclick = None
-
-    def __init__(self, x, y, width, height):
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-
-        self.onclick = EventController(self._should_trigger_click_event)
-
-    def contains_point(self, x, y):
-        x -= self.x
-        y -= self.y
-
-        if x < 0: return False
-        if y < 0: return False
-        if x > self.width: return False
-        if y > self.height: return False
-        return True
-
-    def _should_trigger_click_event(self, event_args):
-        return self.contains_point(event_args.point_x, event_args.point_y)
-
-
-"""
-Wrapper around a Rectangle UI element.
-Provides extra functionality such as event-driven touch handlers.
-"""
-class EventRectangle(EventElement):
-    rectangle = None
-
-    def __init__(self, x, y, width, height, bg_color):
-        super().__init__(x, y, width, height)
-
-        self.rectangle = M5.Widgets.Rectangle(
-            x, y,
-            width, height,
-            bg_color,
-            bg_color,
-        )
-
-    def set_size(self, width, height):
-        self.rectangle.setSize(w = width, h = height)
-
-        self.width = width
-        self.height = height
-
-    def redraw(self):
-        self.rectangle.setVisible(True)
-
-
-"""
-Wrapper around a Label UI element.
-Provides extra functionality such as aligning text within the label.
-"""
-class EventLabel(EventElement):
-    label = None
-
-    base_x = 0
-    base_y = 0
-
-    x = 0
-    y = 0
-
-    text = None
-    font = None
-
-    _text_alignment = None
-
-    def __init__(self, text, x, y, scale, fg_color, bg_color, font, align):
-        self.font = font
-        self.text = text
-        self._text_alignment = align
-
-        text_width = M5.Display.textWidth(self.text, self.font)
-        line_height = M5.Display.fontHeight(self.font)
-
-        super().__init__(x, y, text_width, line_height)
-        self.base_x = x
-        self.base_y = y
-        self._set_coords(x, y)
-
-        self.label = M5.Widgets.Label(
-            text,
-            self.x, self.y,
-            scale,
-            fg_color,
-            bg_color,
-            font,
-        )
-
-
-    def set_text(self, text, x = None, y = None):
-        self.text = text
-        x = x or self.base_x
-        y = y or self.base_y
-        self._set_coords(x, y)
-
-        self.label.setCursor(x = self.x, y = self.y)
-        self.label.setText(str(text))
-
-        self.width = M5.Display.textWidth(self.text, self.font)
-        self.height = M5.Display.fontHeight(self.font)
-
-
-    def set_position(self, x, y):
-        self._set_coords(x, y)
-
-        self.label.setCursor(x = self.x, y = self.y)
-        self.label.setText(str(self.text))
-
-        self.width = M5.Display.textWidth(self.text, self.font)
-        self.height = M5.Display.fontHeight(self.font)
-
-
-    def set_visible(self, visible = True):
-        self.label.setVisible(visible)
-
-
-    def redraw(self):
-        self.set_visible(True)
-
-
-    def contains_point(self, x, y):
-        x -= self.x
-        y -= self.y
-
-        if x < 0: return False
-        if y < 0: return False
-        if x > self.width: return False
-        if y > self.height: return False
-        return True
-
-
-    def _set_coords(self, x, y):
-        text_width = M5.Display.textWidth(self.text, self.font)
-
-        if self._text_alignment == 'left':
-            self.x = x
-            self.y = y
-        elif self._text_alignment == 'centre':
-            self.x = x - (text_width // 2)
-            self.y = y
-        elif self._text_alignment == 'right':
-            self.x = x - text_width
-            self.y = y
-        else:
-            raise Exception(f"Unknown horizontal alignment: '{self._text_alignment}'")
-
-
-
-class WrappingEventLabel:
-    labels = None
-
-    x = 0
-    y = 0
-
-    text = None
-    font = None
-    scale = None
-
-    fg_color = None
-    bg_color = None
-
-    max_width_pixels = None
-
-    _text_alignment = 'left'
-
-    def __init__(self, text, x, y, scale, fg_color, bg_color, font, max_width_pixels, align):
-        self.x = x
-        self.y = y
-        self.text = ''
-        self.font = font
-        self.scale = scale
-        self.max_width_pixels = max_width_pixels
-        self._text_alignment = align
-
-        self.fg_color = fg_color
-        self.bg_color = bg_color
-
-        self.labels = []
-
-        self.set_text(text)
-
-
-    def set_max_width(self, max_width_pixels):
-        self.max_width_pixels = max_width_pixels
-        self.set_text(self.text)
-
-
-    def set_position(self, x, y):
-        self.set_text(self.text, x, y)
-
-
-    def set_text(self, text, x = None, y = None):
-        self.x = x or self.x
-        self.y = y or self.y
-
-        split_lines = list(split_text_to_lines(text, self.font, self.max_width_pixels))
-
-        self._assign_labels(split_lines)
-
-
-    def _assign_labels(self, lines):
-        line_height = M5.Display.fontHeight(self.font)
-
-        while len(self.labels) > 0:
-            label = self.labels.pop(0)
-            label.set_visible(False)
-
-        for i, j in enumerate(lines):
-            self._create_label(lines[i], self.x, self.y + (i * line_height))
-
-        self.height = line_height * len(self.labels)
-        self.width = self.max_width_pixels
-
-
-    def _create_label(self, text, x_pos, y_pos):
-        label = EventLabel(
-            text,
-            x_pos,
-            y_pos,
-            self.scale,
-            self.fg_color,
-            self.bg_color,
-            self.font,
-            self._text_alignment
-        )
-
-        self.labels.append(label)
-
-
-    def redraw(self):
-        for l in self.labels:
-            l.redraw()
-
-
-    def set_visible(self, visible):
-        for l in self.labels:
-            l.set_visible(False)
-
-
-class EventTitleBar:
-    event_label_coords = None
-    background_rectangle = None
-    event_label_battery = None
-    event_label_time = None
-
-    x = 0
-    y = 0
-    width = None
-    height = 0
-
-    font = None
-
-    bg_color = None
-    fg_color = None
-
-    _cur_battery_level = None
-    _cur_coords_x = None
-    _cur_coords_y = None
-    _cur_time = None
-
-    def __init__(self, ui, fg_color, bg_color, font, display_width, initial_time, initial_coords):
-        # Initialise properties
-        self.font = font
-        self.bg_color = bg_color
-        self.fg_color = fg_color
-        self.height = M5.Display.fontHeight(font)
-
-        self.width = display_width
-
-        # Create background rectangle
-        self.background_rectangle = EventRectangle(
-            self.x,
-            self.y,
-            self.width,
-            self.height,
-            bg_color,
-        )
-        ui.add_element(self.background_rectangle)
-
-        # Create coords label on the left
-        self.event_label_coords = EventLabel(
-            self._format_coords_for_display(*initial_coords),
-            self.x,
-            0,
-            1.0,
-            fg_color,
-            bg_color,
-            font,
-            align = 'left'
-        )
-        ui.add_element(self.event_label_coords)
-
-        # Create time label in the middle
-        self.event_label_time = EventLabel(
-            self._format_time_for_display(initial_time),
-            int((self.x + self.width) // 2),
-            0,
-            1.0,
-            fg_color,
-            bg_color,
-            font,
-            align = 'centre'
-        )
-        ui.add_element(self.event_label_time)
-
-        # Create battery label on the right
-        self.event_label_battery = EventLabel(
-            "NA%",
-            self.x + self.width,
-            0,
-            1.0,
-            fg_color,
-            bg_color,
-            font,
-            align = 'right'
-        )
-        ui.add_element(self.event_label_battery)
-
-
-    def set_battery_percentage(self, battery_level):
-        self.event_label_battery.set_text(self._format_battery_level_for_display(battery_level))
-
-        if battery_level != self._cur_battery_level:
-            self.redraw()
-        self._cur_battery_level = battery_level
-
-
-    def _format_battery_level_for_display(self, battery_level):
-        return f"{battery_level}%"
-
-
-    def set_coords(self, point_x, point_y):
-        self.event_label_coords.set_text(self._format_coords_for_display(point_x, point_y))
-
-        if point_x != self._cur_coords_x and point_y != self._cur_coords_y:
-            self.redraw()
-        self._cur_coords_x = point_x
-        self._cur_coords_y = point_y
-
-
-    def _format_coords_for_display(self, point_x, point_y):
-        return f"({point_x}, {point_y})"
-
-
-    def update_time(self):
-        local_time = time.localtime()
-        time_str = self._format_time_for_display(local_time)
-        self.event_label_time.set_text(time_str)
-
-        if time_str != self._cur_time:
-            self.redraw()
-        self._cur_time = time_str
-
-
-    def _format_time_for_display(self, local_time):
-        (year, month, month_day, hour, minute, second, week_day, year_day) = local_time
-
-        return f"{hour:02}:{minute:02}"
-
-
-    def redraw(self):
-        self.background_rectangle.redraw()
-        self.event_label_coords.redraw()
-        self.event_label_battery.redraw()
-        self.event_label_time.redraw()
 
 # ================================
 # ================================
@@ -787,6 +273,10 @@ class WordStore:
             print(e)
 
 
+class WordHelper:
+    def __init__(self):
+        pass
+
 # ================================
 # ================================
 # Event Handlers
@@ -798,9 +288,34 @@ def on_next_word_click(touch_event_args) -> bool:
     return choose_and_display_next_word()
 
 
-def on_background_click(touch_event_args) -> bool:
-    # Prevent other onclick event handlers from running
-    return True
+# ================================
+# ================================
+# Helper methods
+# ================================
+# ================================
+
+class State:
+    # UI Elements
+    ui = None
+    label_word = None
+    label_definition = None
+    label_next_button = None
+    label_usage_title = None
+    label_usages = None
+
+    # Helpers
+    battery_monitor = None
+    config = None
+    wifi = None
+    word_store = None
+
+    # State
+    last_word_refresh_time = None
+
+    def __init__(self):
+        self.last_word_refresh_time = 0
+
+state = State()
 
 
 # ================================
@@ -811,105 +326,25 @@ def on_background_click(touch_event_args) -> bool:
 
 
 def choose_and_display_next_word() -> bool:
-    global title_bar
-    global last_word_refresh_time
-    global label_word, label_definition, label_usage_title, label_usages
-    global word_store
+    global state
 
     # Clear the screen
     M5.Display.clear(0xffffff)
 
     # Redraw the title bar
-    title_bar.redraw()
+    state.ui.title_bar.redraw()
 
     # Redraw the Next button
-    label_next_button.redraw()
+    state.label_next_button.redraw()
 
     setup_ui()
 
     return True
 
 
-
-def get_label_centre_offset(label_text, label_font, screen_width):
-    text_width = M5.Display.textWidth(label_text, label_font)
-
-    return text_width / 2
-
-
 def format_datetime(localtime):
     return f"{localtime[0]:04d}-{localtime[1]:02d}-{localtime[2]:02d} {localtime[3]:02d}:{localtime[4]:02d}:{localtime[5]:02d}"
 
-
-def _get_first_pixel_width_chars(seq, font, max_width_pixels):
-    # Build the next line to return
-    res = ''
-    # Add characters until the line would exceed the maximum length
-    while len(seq) > 0:
-        if M5.Display.textWidth(res + seq[0], font) > max_width_pixels:
-            break
-        res += seq[0]
-        seq = seq[1:]
-    return res
-
-
-def _get_first_pixel_width_words_of_lines(line_words, font, max_width_pixels):
-    # Build the next line to return
-    section = ''
-    is_start_of_line = True
-    # Add words until the line would exceed the maximum length
-    while len(line_words) > 0:
-        # Add spaces before words but not at the start of the line
-        next_section = ''
-        if not is_start_of_line:
-            next_section += ' '
-        is_start_of_line = False
-
-        next_section += line_words[0]
-
-        if M5.Display.textWidth(section + next_section, font) > max_width_pixels:
-            return section
-
-        section += next_section
-        line_words.pop(0)
-
-    return section
-
-
-def split_text_to_lines(full_text, font, max_width_pixels):
-    # Split to 2D list of lines and words
-    all_lines = (l.split() for l in full_text.split('\n'))
-    all_lines = (l for l in all_lines if len(l) > 0)
-    all_lines = list(all_lines)
-
-    is_start_of_line = False
-
-    while len(all_lines) > 0:
-        # Take the first non-empty line
-        if len(all_lines[0]) == 0:
-            all_lines.pop(0)
-            if len(all_lines) == 0:
-                # End the generator if there are no more lines
-                return
-
-        # Build the next line to return
-        line_words = all_lines[0]
-        section = _get_first_pixel_width_words_of_lines(line_words, font, max_width_pixels)
-
-        # If the next word is longer than the current line length
-        # Trim and return
-        if len(section) == 0:
-            section = _get_first_pixel_width_chars(line_words[0], font, max_width_pixels)
-            line_words[0] = line_words[0][len(section):]
-
-        yield section
-        is_start_of_line = True
-
-
-def calculate_height_for_multiline_text(text, font, max_width_pixels):
-    lines = split_text_to_lines(text, font, max_width_pixels)
-    font_height = M5.Display.fontHeight(font)
-    return len(list(lines)) * font_height
 
 # ================================
 # ================================
@@ -919,18 +354,13 @@ def calculate_height_for_multiline_text(text, font, max_width_pixels):
 
 
 def setup_ui():
-    global config
-    global word_store
-    global wifi
-    global ui, title_bar, label_word, label_next_button, label_definition
-    global label_usage_title, label_usages
-    global last_word_refresh_time
-    global battery_monitor
+    global state
 
-    global SCREEN_HEIGHT, SCREEN_WIDTH
+    screen_width = M5.Display.width()
+    screen_height = M5.Display.height()
 
-    random_word = word_store.next_word()
-    last_word_refresh_time = time.time()
+    random_word = state.word_store.next_word()
+    state.last_word_refresh_time = time.time()
 
     definition_text = '\n'.join(random_word.definitions)
     usages_text = '\n'.join(random_word.examples)
@@ -938,55 +368,46 @@ def setup_ui():
         usages_text = "N/A"
 
     # Display the title bar
-    if title_bar is None:
-        title_bar = EventTitleBar(
-            ui = ui,
-            fg_color = 0xffffff,
-            bg_color = 0x000000,
-            font = M5.Widgets.FONTS.Montserrat24,
-            display_width = SCREEN_HEIGHT,
-            initial_time = time.localtime(),
-            initial_coords = (SCREEN_HEIGHT, SCREEN_WIDTH)
-        )
-        ui.add_element(title_bar)
+    if state.ui.title_bar is None:
+        state.ui.add_title_bar()
 
     # Label to display the current word
-    ui.remove_element_or_none(label_word)
-    label_word = EventLabel(
+    state.ui.remove_element_or_none(state.label_word)
+    state.label_word = avahw_display.EventLabel(
         random_word.word,
-        int(SCREEN_HEIGHT // 2),
-        title_bar.height + 5,
+        int(screen_width // 2),
+        state.ui.title_bar.height + 5,
         1.0,
         0x000000,
         0xffffff,
         M5.Widgets.FONTS.Montserrat48,
         align = 'centre'
     )
-    ui.add_element(label_word)
+    state.ui.add_element(state.label_word)
 
     # Label to display the definition(s) of the word
-    ui.remove_element_or_none(label_definition)
-    label_definition = WrappingEventLabel(
+    state.ui.remove_element_or_none(state.label_definition)
+    state.label_definition = avahw_display.WrappingLabel(
         definition_text,
-        int(SCREEN_HEIGHT // 2),
-        title_bar.height + label_word.height + 5,
+        int(screen_width // 2),
+        state.ui.title_bar.height + state.label_word.height + 5,
         1.0,
         0x000000,
         0xffffff,
         M5.Widgets.FONTS.Montserrat24,
-        SCREEN_HEIGHT,
+        screen_width,
         align = 'centre'
     )
-    ui.add_element(label_definition)
+    state.ui.add_element(state.label_definition)
 
     # Calculate the new Y position of the "Usages" word label
-    new_usages_label_y_position = label_definition.y + label_definition.height
+    new_usages_label_y_position = state.label_definition.y + state.label_definition.height
 
     # "Usage Example" Label
-    ui.remove_element_or_none(label_usage_title)
-    label_usage_title = EventLabel(
+    state.ui.remove_element_or_none(state.label_usage_title)
+    state.label_usage_title = avahw_display.EventLabel(
         'Usages',
-        int(SCREEN_HEIGHT // 2),
+        int(screen_width // 2),
         new_usages_label_y_position,
         1.0,
         0x000000,
@@ -994,58 +415,50 @@ def setup_ui():
         M5.Widgets.FONTS.Montserrat40,
         align = 'centre'
     )
-    ui.add_element(label_usage_title)
+    state.ui.add_element(state.label_usage_title)
 
     # Label to display the usages(s) of the word
-    ui.remove_element_or_none(label_usages)
-    label_usages = WrappingEventLabel(
+    state.ui.remove_element_or_none(state.label_usages)
+    state.label_usages = avahw_display.WrappingLabel(
         usages_text,
-        int(SCREEN_HEIGHT // 2),
-        new_usages_label_y_position + label_usage_title.height,
+        int(screen_width // 2),
+        new_usages_label_y_position + state.label_usage_title.height,
         1.0,
         0x000000,
         0xffffff,
         M5.Widgets.FONTS.Montserrat24,
-        SCREEN_HEIGHT,
+        screen_width,
         align = 'centre'
     )
-    ui.add_element(label_usages)
+    state.ui.add_element(state.label_usages)
 
     # Label acting as the "next word" button
-    if label_next_button is None:
-        label_next_button = EventLabel(
+    if state.label_next_button is None:
+        state.label_next_button = avahw_display.EventLabel(
             "Next",
-            SCREEN_HEIGHT,
-            SCREEN_WIDTH - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
+            screen_width,
+            screen_height - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
             1.0,
             0xffffff,
             0x999999,
             M5.Widgets.FONTS.Montserrat40,
             align = 'right'
         )
-        ui.add_element(label_next_button)
-        label_next_button.onclick.subscribe(on_next_word_click)
+        state.ui.add_element(state.label_next_button)
+        state.label_next_button.onclick.subscribe(on_next_word_click)
 
 
 def setup():
-    global config
-    global word_store
-    global wifi
-    global ui, title_bar, label_word, label_next_button, label_definition
-    global label_usage_title, label_usages
-    global last_word_refresh_time
-    global battery_monitor
-
-    global SCREEN_HEIGHT, SCREEN_WIDTH
+    global state
 
     # Load the word dictionary into memory
-    word_store = WordStore()
+    state.word_store = WordStore()
 
-    config = Config()
-    config.load()
+    state.config = Config()
+    state.config.load()
 
-    battery_monitor = BatteryMonitor()
-    wifi = WifiHelper()
+    state.battery_monitor = BatteryMonitor()
+    state.wifi = WifiHelper(state.config)
 
     # Basic setup
     M5.begin()
@@ -1054,83 +467,68 @@ def setup():
 
     M5.Display.setBrightness(100)
 
-    #TODO: These are used the wrong way round for legacy reasons.
-    # Just swap the names around at some point
-    SCREEN_HEIGHT = M5.Display.width()
-    SCREEN_WIDTH = M5.Display.height()
-
     # Initialise the UI component
-    ui = UserInterface()
-    ui.background_onclick.subscribe(on_background_click)
+    state.ui = avahw_display.UserInterface(0, 0, M5.Display.width(), M5.Display.height())
 
     setup_ui()
 
 
 async def refresh_display_loop():
-    global config
-    global last_word_refresh_time
+    global state
 
     # Update when the refresh period elapses
     curr_time = time.time()
-    if curr_time - last_word_refresh_time > config.word_refresh_period_seconds:
+    if curr_time - state.last_word_refresh_time > state.config.word_refresh_period_seconds:
         choose_and_display_next_word()
 
 
 async def update_time_indicator_loop():
-    global title_bar
+    global state
 
-    title_bar.update_time()
+    state.ui.title_bar.update_time()
 
 
 async def touch_event_loop():
-    global ui, title_bar, label_word
+    global state
 
-    if M5.Touch.getCount():
-        (deltaX, deltaY, distanceX, distanceY, isPressed, wasPressed, wasClicked, isReleased, wasReleased, isHolding, wasHold) = M5.Touch.getDetail(0)
-
-        if wasReleased:
-            touch_x = M5.Touch.getX()
-            touch_y = M5.Touch.getY()
-            title_bar.set_coords(touch_x, touch_y)
-
-            ui.trigger_onclick_event(touch_x, touch_y)
+    state.ui.trigger_touch_events()
 
     M5.update()
 
 
 async def battery_measurement_loop():
-    global title_bar, battery_monitor
+    global state
 
-    battery_level = battery_monitor.determine_battery_level()
+    battery_level = state.battery_monitor.determine_battery_level()
 
 
 async def battery_display_loop():
-    global title_bar, battery_monitor
+    global state
 
-    battery_level = battery_monitor.get_last_battery_level()
+    battery_level = state.battery_monitor.get_last_battery_level()
 
     battery_level_str = f"{str(battery_level):>3}"
 
-    title_bar.set_battery_percentage(battery_level_str)
+    state.ui.title_bar.set_battery_percentage(battery_level_str)
 
 
 async def try_ntp_sync():
-    global config, wifi
+    global state
 
     rtc = RTC()
 
     # Fake time for debugging
     # rtc.init((2026, 9, 6, 0, 0, 0, 0, 0))
 
-    print(f"Setting time zone to '{config.timezone}'")
-    time.timezone(config.timezone)
+    print(f"Setting time zone to '{state.config.timezone}'")
+    time.timezone(state.config.timezone)
 
-    if not wifi.try_connect():
-        wifi.disconnect()
+    if not state.wifi.try_connect():
+        state.wifi.disconnect()
         print("Skipping NTP sync as WiFi is not available")
         return
 
-    wifi.print_info()
+    state.wifi.print_info()
 
     print("Trying NTP sync")
     print(f"Time before sync: {format_datetime(time.localtime())}")
@@ -1142,7 +540,7 @@ async def try_ntp_sync():
 
     print(f"Time after sync:  {format_datetime(time.localtime())}")
 
-    wifi.disconnect()
+    state.wifi.disconnect()
 
 
 async def run_periodically(period_ms, method, *args, **kwargs):

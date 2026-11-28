@@ -63,17 +63,17 @@ NOTE: WiFi is only enabled once at device startup and used for NTP synchronisati
 +
 [,shell]
 ----
-mpremote fs cp ./device_files/words.json :/flash/words.json
-mpremote fs cp ./device_files/environment.json :/flash/environment.json
-mpremote fs cp ./device_files/environment.json :/flash/environment.json
+mpremote cp ./device_files/words.json :/flash/
+mpremote cp ./device_files/environment.json :/flash/
 ----
 
 . Copy the script files over:
 +
 [,shell]
 ----
-mpremote fs cp ./boot.py :/flash/boot.py
-mpremote fs cp ./main.py :/flash/main.py
+mpremote cp ./boot.py :/flash/boot.py
+mpremote cp ./main.py :/flash/main.py
+mpremote cp ./libs/avahw_display.py :/flash/libs/
 ----
 
 NOTE: When the device is not connected to the computer, a single press of the power button will power it on. A double press will turn it off. The screen does not clear on power-off, you can tell if it is actually powered off by seeing if it responds to touch events.
@@ -84,9 +84,8 @@ NOTE: When the device is not connected to the computer, a single press of the po
 +
 [,shell]
 ----
-mpremote fs cp ./device_files/words.json :/flash/words.json
-mpremote fs cp ./device_files/environment.json :/flash/environment.json
-mpremote fs cp ./device_files/environment.json :/flash/environment.json
+mpremote cp ./device_files/words.json :/flash/
+mpremote cp ./device_files/environment.json :/flash/
 ----
 
 . Run the script as debug:
