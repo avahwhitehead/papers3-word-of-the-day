@@ -349,16 +349,12 @@ def choose_and_display_next_word() -> bool:
 
     M5.Display.clear(0xffffff)
 
-    M5.Display.startWrite()
-
     state.label_word.set_text(random_word.word)
     state.label_definition.set_text(definition_text)
     state.label_usage_title.set_position(state.label_usage_title.base_x, state.label_definition.y + state.label_definition.height)
     state.label_usages.set_text(usages_text, state.label_usages.x, state.label_usage_title.y + state.label_usage_title.height)
 
     state.ui.redraw()
-
-    M5.Display.endWrite()
 
     return True
 
@@ -571,7 +567,7 @@ async def main():
     )
 
     battery_display_task = asyncio.create_task(
-        run_periodically(period_ms = 30_000, method = battery_display_loop)
+        run_periodically(period_ms = 5_000, method = battery_display_loop)
     )
 
     touch_events_task = asyncio.create_task(
