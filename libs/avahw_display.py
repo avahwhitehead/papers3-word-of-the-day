@@ -1,3 +1,4 @@
+import asyncio
 import M5
 import time
 
@@ -311,8 +312,8 @@ class EventRectangle(_EventElement):
 
     def redraw(self):
         self.rectangle = M5.Widgets.Rectangle(
-            x, y,
-            width, height,
+            self.x, self.y,
+            self.width, self.height,
             self.bg_color,
             self.bg_color,
         )
@@ -383,8 +384,6 @@ class EventLabel(_EventElement):
 
 
     def redraw(self):
-        self.label.setVisible(False)
-
         self.label = M5.Widgets.Label(
             self.text,
             self.x, self.y,
@@ -660,3 +659,105 @@ class TitleBar:
         M5.Display.startWrite()
         self.redraw()
         M5.Display.endWrite()
+
+
+# ================================
+# ================================
+# Task Management
+# ================================
+# ================================
+
+class CancellationToken:
+    is_cancelled = False
+
+    def __init__(self):
+        self.is_cancelled = False
+
+    def cancel(self):
+        self.is_cancelled = True
+
+
+class Task:
+    def __init__(self, period_ms, method, cancellation_token):
+        self.period_ms = period_ms
+        self.method = method
+        self.cancellation_token = cancellation_token
+
+
+    async def run(self, *args, **kwargs):
+        while not self.cancellation_token.is_cancelled:
+            await asyncio.sleep_ms(self.period_ms)
+
+            await self.method(*args, **kwargs)
+
+
+class TaskCoordinator:
+    _tasks = None
+    _cancellation_token = None
+
+    def __init__(self):
+        self._tasks = []
+        self._cancellation_token = CancellationToken()
+
+
+    def register_periodic_task(self, period_ms, method):
+        self._tasks.append(Task(period_ms, method, self._cancellation_token))
+
+
+    async def run_tasks(self):
+        task_list = [task.run() for task in self._tasks]
+        await asyncio.gather(*task_list)
+
+
+    def cancel_tasks(self):
+        self._cancellation_token.cancel()
+
+
+# ================================
+# ================================
+# Application/Page Classes
+# ================================
+# ================================
+
+class Page:
+    _ui = None
+
+    def __init__(self, x, y, width, height):
+        self._ui = UserInterface(x, y, width, height)
+        self._task_coordinator = TaskCoordinator()
+
+    def add_title_bar(self):
+        self._ui.add_title_bar()
+
+    def _render(self):
+        self.render(self._ui, self._ui.x, self._ui.y, self._ui.width, self._ui.height)
+
+    def render(self, ui, x, y, screen_width, screen_height):
+        raise NotImplementedError()
+
+    def define_periodic_tasks(self):
+        raise NotImplementedError()
+
+
+class PageManager:
+    _pages = None
+
+    def __init__(self):
+        self._pages = {}
+
+
+    def add_page(self, name, page):
+        self._pages[name] = page
+
+
+    async def switch_page(self, name):
+        page = self._pages[name]
+
+        M5.Display.startWrite()
+
+        page._render()
+
+        M5.Display.endWrite()
+
+        page.define_periodic_tasks(page._task_coordinator)
+        await page._task_coordinator.run_tasks()

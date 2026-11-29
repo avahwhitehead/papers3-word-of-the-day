@@ -273,24 +273,9 @@ class WordStore:
             print(e)
 
 
-class WordHelper:
-    def __init__(self):
-        pass
-
 # ================================
 # ================================
-# Event Handlers
-# ================================
-# ================================
-
-
-def on_next_word_click(touch_event_args) -> bool:
-    return choose_and_display_next_word()
-
-
-# ================================
-# ================================
-# Helper methods
+# State
 # ================================
 # ================================
 
@@ -326,38 +311,11 @@ class State:
 
 state = State()
 
-
 # ================================
 # ================================
 # Helper methods
 # ================================
 # ================================
-
-
-def choose_and_display_next_word() -> bool:
-    global state
-
-    print("choose_and_display_next_word")
-
-    random_word = state.word_store.next_word()
-    state.last_word_refresh_time = time.time()
-
-    definition_text = '\n'.join(random_word.definitions)
-    usages_text = '\n'.join(random_word.examples)
-    if len(usages_text) == 0:
-        usages_text = "N/A"
-
-    M5.Display.clear(0xffffff)
-
-    state.label_word.set_text(random_word.word)
-    state.label_definition.set_text(definition_text)
-    state.label_usage_title.set_position(state.label_usage_title.base_x, state.label_definition.y + state.label_definition.height)
-    state.label_usages.set_text(usages_text, state.label_usages.x, state.label_usage_title.y + state.label_usage_title.height)
-
-    state.ui.redraw()
-
-    return True
-
 
 def format_datetime(localtime):
     return f"{localtime[0]:04d}-{localtime[1]:02d}-{localtime[2]:02d} {localtime[3]:02d}:{localtime[4]:02d}:{localtime[5]:02d}"
@@ -370,104 +328,159 @@ def format_datetime(localtime):
 # ================================
 
 
-def setup_ui():
-    global state
+class WordOfTheDayPage(avahw_display.Page):
+    state = None
 
-    #End Write first in case there is one pending
-    M5.Display.endWrite()
+    def __init__(self, x, y, width, height, state):
+        super().__init__(x, y, width, height)
 
-    M5.Display.startWrite()
+        self.state = state
 
-    # Initialise the UI component
-    state.ui = avahw_display.UserInterface(0, 0, M5.Display.width(), M5.Display.height())
-
-    screen_width = M5.Display.width()
-    screen_height = M5.Display.height()
-
-    random_word = state.word_store.next_word()
-    state.last_word_refresh_time = time.time()
-
-    definition_text = '\n'.join(random_word.definitions)
-    usages_text = '\n'.join(random_word.examples)
-    if len(usages_text) == 0:
-        usages_text = "N/A"
-
-    # Display the title bar
-    if state.ui.title_bar is None:
-        state.ui.add_title_bar()
-
-    # Label to display the current word
-    state.label_word = avahw_display.EventLabel(
-        state.ui,
-        random_word.word,
-        int(screen_width // 2),
-        state.ui.title_bar.height + 5,
-        1.0,
-        0x000000,
-        0xffffff,
-        M5.Widgets.FONTS.Montserrat48,
-        align = 'centre'
-    )
-
-    # Label to display the definition(s) of the word
-    state.label_definition = avahw_display.WrappingLabel(
-        state.ui,
-        definition_text,
-        int(screen_width // 2),
-        state.label_word.base_y + state.label_word.height + 5,
-        1.0,
-        0x000000,
-        0xffffff,
-        M5.Widgets.FONTS.Montserrat24,
-        screen_width,
-        align = 'centre'
-    )
-
-    # "Usages" Label
-    state.label_usage_title = avahw_display.EventLabel(
-        state.ui,
-        'Usages',
-        int(screen_width // 2),
-        state.label_definition.y + state.label_definition.height,
-        1.0,
-        0x000000,
-        0xffffff,
-        M5.Widgets.FONTS.Montserrat40,
-        align = 'centre'
-    )
-
-    # Label to display the usages(s) of the word
-    state.label_usages = avahw_display.WrappingLabel(
-        state.ui,
-        usages_text,
-        int(screen_width // 2),
-        state.label_usage_title.y + state.label_usage_title.height,
-        1.0,
-        0x000000,
-        0xffffff,
-        M5.Widgets.FONTS.Montserrat24,
-        screen_width,
-        align = 'centre'
-    )
-
-    # Label acting as the "next word" button
-    state.label_next_button = avahw_display.EventLabel(
-        state.ui,
-        "Next",
-        screen_width,
-        screen_height - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
-        1.0,
-        0xffffff,
-        0x888888,
-        M5.Widgets.FONTS.Montserrat40,
-        align = 'right'
-    )
-    state.label_next_button.onclick.subscribe(on_next_word_click)
-
-    M5.Display.endWrite()
+        # Display the title bar
+        self.add_title_bar()
 
 
-def setup():
+    def render(self, ui, x, y, screen_width, screen_height):
+        random_word = self.state.word_store.next_word()
+        self.state.last_word_refresh_time = time.time()
+
+        definition_text = '\n'.join(random_word.definitions)
+        usages_text = '\n'.join(random_word.examples)
+        if len(usages_text) == 0:
+            usages_text = "N/A"
+
+        # Label to display the current word
+        self.label_word = avahw_display.EventLabel(
+            ui,
+            random_word.word,
+            int(screen_width // 2),
+            ui.title_bar.height + 5,
+            1.0,
+            0x000000,
+            0xffffff,
+            M5.Widgets.FONTS.Montserrat48,
+            align = 'centre'
+        )
+
+        # Label to display the definition(s) of the word
+        self.label_definition = avahw_display.WrappingLabel(
+            ui,
+            definition_text,
+            int(screen_width // 2),
+            self.label_word.base_y + self.label_word.height + 5,
+            1.0,
+            0x000000,
+            0xffffff,
+            M5.Widgets.FONTS.Montserrat24,
+            screen_width,
+            align = 'centre'
+        )
+
+        # "Usages" Label
+        self.label_usage_title = avahw_display.EventLabel(
+            ui,
+            'Usages',
+            int(screen_width // 2),
+            self.label_definition.y + self.label_definition.height,
+            1.0,
+            0x000000,
+            0xffffff,
+            M5.Widgets.FONTS.Montserrat40,
+            align = 'centre'
+        )
+
+        # Label to display the usages(s) of the word
+        self.label_usages = avahw_display.WrappingLabel(
+            ui,
+            usages_text,
+            int(screen_width // 2),
+            self.label_usage_title.y + self.label_usage_title.height,
+            1.0,
+            0x000000,
+            0xffffff,
+            M5.Widgets.FONTS.Montserrat24,
+            screen_width,
+            align = 'centre'
+        )
+
+        # Label acting as the "next word" button
+        self.label_next_button = avahw_display.EventLabel(
+            ui,
+            "Next",
+            screen_width,
+            screen_height - M5.Display.fontHeight(M5.Widgets.FONTS.Montserrat40),
+            1.0,
+            0xffffff,
+            0x888888,
+            M5.Widgets.FONTS.Montserrat40,
+            align = 'right'
+        )
+        self.label_next_button.onclick.subscribe(self.on_next_word_click)
+
+    # Event Handlers
+
+    def on_next_word_click(self, touch_event_args) -> bool:
+        print("choose_and_display_next_word")
+
+        random_word = self.state.word_store.next_word()
+        self.state.last_word_refresh_time = time.time()
+
+        definition_text = '\n'.join(random_word.definitions)
+        usages_text = '\n'.join(random_word.examples)
+        if len(usages_text) == 0:
+            usages_text = "N/A"
+
+        M5.Display.clear(0xffffff)
+
+        self.label_word.set_text(random_word.word)
+        self.label_definition.set_text(definition_text)
+        self.label_usage_title.set_position(self.label_usage_title.base_x, self.label_definition.y + self.label_definition.height)
+        self.label_usages.set_text(usages_text, self.label_usages.x, self.label_usage_title.y + self.label_usage_title.height)
+
+        self._ui.redraw()
+
+        return True
+
+    # Periodic Tasks
+
+    def define_periodic_tasks(self, task_coordinator):
+        task_coordinator.register_periodic_task(3000, self.refresh_display_loop)
+        task_coordinator.register_periodic_task(100, self.battery_measurement_loop)
+        task_coordinator.register_periodic_task(5000, self.battery_display_loop)
+        task_coordinator.register_periodic_task(2, self.touch_event_loop)
+        task_coordinator.register_periodic_task(1000, self.update_time_indicator_loop)
+
+
+    async def refresh_display_loop(self):
+        # Update when the refresh period elapses
+        curr_time = time.time()
+        if curr_time - self.state.last_word_refresh_time > self.state.config.word_refresh_period_seconds:
+            self.choose_and_display_next_word()
+
+
+    async def update_time_indicator_loop(self):
+        self._ui.title_bar.update_time()
+
+
+    async def touch_event_loop(self):
+        self._ui.trigger_touch_events()
+
+        M5.update()
+
+
+    async def battery_measurement_loop(self):
+        battery_level = self.state.battery_monitor.determine_battery_level()
+
+
+    async def battery_display_loop(self):
+        battery_level = self.state.battery_monitor.get_last_battery_level()
+
+        battery_level_str = f"{str(battery_level):>3}"
+
+        self._ui.title_bar.set_battery_percentage(battery_level_str)
+
+
+async def setup():
     global state
 
     # Basic setup
@@ -477,46 +490,16 @@ def setup():
 
     M5.Display.setBrightness(100)
 
-    setup_ui()
+    #End Write first in case there is one pending
+    M5.Display.endWrite()
 
+    screen_width = M5.Display.width()
+    screen_height = M5.Display.height()
 
-async def refresh_display_loop():
-    global state
+    page_manager = avahw_display.PageManager()
+    page_manager.add_page("Word Of The Day", WordOfTheDayPage(0, 0, screen_width, screen_height, state))
 
-    # Update when the refresh period elapses
-    curr_time = time.time()
-    if curr_time - state.last_word_refresh_time > state.config.word_refresh_period_seconds:
-        choose_and_display_next_word()
-
-
-async def update_time_indicator_loop():
-    global state
-
-    state.ui.title_bar.update_time()
-
-
-async def touch_event_loop():
-    global state
-
-    state.ui.trigger_touch_events()
-
-    M5.update()
-
-
-async def battery_measurement_loop():
-    global state
-
-    battery_level = state.battery_monitor.determine_battery_level()
-
-
-async def battery_display_loop():
-    global state
-
-    battery_level = state.battery_monitor.get_last_battery_level()
-
-    battery_level_str = f"{str(battery_level):>3}"
-
-    state.ui.title_bar.set_battery_percentage(battery_level_str)
+    await page_manager.switch_page("Word Of The Day")
 
 
 async def try_ntp_sync():
@@ -550,45 +533,12 @@ async def try_ntp_sync():
     state.wifi.disconnect()
 
 
-async def run_periodically(period_ms, method, *args, **kwargs):
-    while True:
-        await asyncio.sleep_ms(period_ms)
-
-        await method(*args, **kwargs)
-
 
 async def main():
-    setup()
-
     await try_ntp_sync()
 
-    battery_measure_task = asyncio.create_task(
-        run_periodically(period_ms = 100, method = battery_measurement_loop)
-    )
+    await setup()
 
-    battery_display_task = asyncio.create_task(
-        run_periodically(period_ms = 5_000, method = battery_display_loop)
-    )
-
-    touch_events_task = asyncio.create_task(
-        run_periodically(period_ms = 2, method = touch_event_loop)
-    )
-
-    time_display_task = asyncio.create_task(
-        run_periodically(period_ms = 1000, method = update_time_indicator_loop)
-    )
-
-    refresh_display_task = asyncio.create_task(
-        run_periodically(period_ms = 3000, method = refresh_display_loop)
-    )
-
-    await asyncio.gather(
-        battery_display_task,
-        battery_measure_task,
-        touch_events_task,
-        time_display_task,
-        refresh_display_task,
-    )
 
 def start():
     try:
@@ -599,6 +549,8 @@ def start():
             print_error_msg(e)
         except ImportError:
             print("please update to latest firmware")
+    finally:
+        M5.Display.endWrite()
 
 if __name__ == '__main__':
     start()
