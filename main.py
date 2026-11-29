@@ -1,6 +1,5 @@
 import asyncio
 import json
-import math
 import M5
 import network
 import ntptime
@@ -70,35 +69,6 @@ class Config:
                 raise Exception(f"Invalid value provided for key 'WIFI.{k}'. Should be a string.")
 
         return val
-
-
-class BatteryMonitor:
-    _reading_history = None
-    _current_index = None
-    _window_size = None
-
-    def __init__(self, window = 15):
-        self._reading_history = []
-        self._current_index = 0
-
-        self._window_size = window
-
-    def determine_battery_level(self):
-        latest_battery_level = M5.Power.getBatteryLevel()
-
-        curr_readings = len(self._reading_history)
-
-        if curr_readings < self._window_size:
-            self._reading_history.append(latest_battery_level)
-            curr_readings += 1
-        else:
-            self._reading_history[self._current_index] = latest_battery_level
-
-            self._current_index = (self._current_index + 1) % self._window_size
-
-    def get_last_battery_level(self):
-        curr_readings = len(self._reading_history)
-        return math.floor(sum(self._reading_history) / curr_readings)
 
 
 class WifiHelper:
@@ -289,7 +259,6 @@ class State:
     label_usages = None
 
     # Helpers
-    battery_monitor = None
     config = None
     wifi = None
     word_store = None
@@ -306,7 +275,6 @@ class State:
         self.config = Config()
         self.config.load()
 
-        self.battery_monitor = BatteryMonitor()
         self.wifi = WifiHelper(self.config)
 
 state = State()
@@ -340,7 +308,7 @@ class WordOfTheDayPage(avahw_display.Page):
         self.add_title_bar()
 
 
-    def render(self, ui, x, y, screen_width, screen_height):
+    def virtual_render(self, ui, x, y, screen_width, screen_height):
         random_word = self.state.word_store.next_word()
         self.state.last_word_refresh_time = time.time()
 
@@ -420,6 +388,10 @@ class WordOfTheDayPage(avahw_display.Page):
     # Event Handlers
 
     def on_next_word_click(self, touch_event_args) -> bool:
+        self.choose_and_display_next_word()
+
+
+    def choose_and_display_next_word(self):
         print("choose_and_display_next_word")
 
         random_word = self.state.word_store.next_word()
@@ -430,6 +402,9 @@ class WordOfTheDayPage(avahw_display.Page):
         if len(usages_text) == 0:
             usages_text = "N/A"
 
+        #TODO: Encapsulate away this start/end write logic
+        M5.Display.startWrite()
+
         M5.Display.clear(0xffffff)
 
         self.label_word.set_text(random_word.word)
@@ -439,16 +414,14 @@ class WordOfTheDayPage(avahw_display.Page):
 
         self._ui.redraw()
 
+        M5.Display.endWrite()
+
         return True
 
     # Periodic Tasks
 
-    def define_periodic_tasks(self, task_coordinator):
-        task_coordinator.register_periodic_task(3000, self.refresh_display_loop)
-        task_coordinator.register_periodic_task(100, self.battery_measurement_loop)
-        task_coordinator.register_periodic_task(5000, self.battery_display_loop)
-        task_coordinator.register_periodic_task(2, self.touch_event_loop)
-        task_coordinator.register_periodic_task(1000, self.update_time_indicator_loop)
+    def virtual_define_periodic_tasks(self, task_coordinator):
+        task_coordinator.register_periodic_task(30_000, self.refresh_display_loop)
 
 
     async def refresh_display_loop(self):
@@ -456,28 +429,6 @@ class WordOfTheDayPage(avahw_display.Page):
         curr_time = time.time()
         if curr_time - self.state.last_word_refresh_time > self.state.config.word_refresh_period_seconds:
             self.choose_and_display_next_word()
-
-
-    async def update_time_indicator_loop(self):
-        self._ui.title_bar.update_time()
-
-
-    async def touch_event_loop(self):
-        self._ui.trigger_touch_events()
-
-        M5.update()
-
-
-    async def battery_measurement_loop(self):
-        battery_level = self.state.battery_monitor.determine_battery_level()
-
-
-    async def battery_display_loop(self):
-        battery_level = self.state.battery_monitor.get_last_battery_level()
-
-        battery_level_str = f"{str(battery_level):>3}"
-
-        self._ui.title_bar.set_battery_percentage(battery_level_str)
 
 
 async def setup():

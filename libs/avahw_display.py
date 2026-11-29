@@ -1,5 +1,6 @@
 import asyncio
 import M5
+import math
 import time
 
 # ================================
@@ -7,6 +8,36 @@ import time
 # Helper Classes
 # ================================
 # ================================
+
+
+class BatteryMonitor:
+    _reading_history = None
+    _current_index = None
+    _window_size = None
+
+    def __init__(self, window = 15):
+        self._reading_history = []
+        self._current_index = 0
+
+        self._window_size = window
+
+    def determine_battery_level(self):
+        latest_battery_level = M5.Power.getBatteryLevel()
+
+        curr_readings = len(self._reading_history)
+
+        if curr_readings < self._window_size:
+            self._reading_history.append(latest_battery_level)
+            curr_readings += 1
+        else:
+            self._reading_history[self._current_index] = latest_battery_level
+
+            self._current_index = (self._current_index + 1) % self._window_size
+
+    def get_last_battery_level(self):
+        curr_readings = len(self._reading_history)
+        return math.floor(sum(self._reading_history) / curr_readings)
+
 
 class _TextWrapper:
     def __init__(self):
@@ -176,9 +207,10 @@ class UserInterface:
         self.height = height
 
 
-    def add_title_bar(self):
+    def add_title_bar(self, battery_monitor):
         self.title_bar = TitleBar(
             ui = self,
+            battery_monitor = battery_monitor,
             fg_color = 0xffffff,
             bg_color = 0x000000,
             font = M5.Widgets.FONTS.Montserrat24,
@@ -542,14 +574,15 @@ class TitleBar:
     _cur_coords_y = None
     _cur_time = None
 
-    def __init__(self, ui, fg_color, bg_color, font, display_width, initial_time, initial_coords):
+    def __init__(self, ui, battery_monitor, fg_color, bg_color, font, display_width, initial_time, initial_coords):
         # Initialise properties
         self.font = font
         self.bg_color = bg_color
         self.fg_color = fg_color
         self.height = M5.Display.fontHeight(font)
-
         self.width = display_width
+
+        self._battery_monitor = battery_monitor
 
         # Create background rectangle
         self.background_rectangle = EventRectangle(
@@ -655,10 +688,29 @@ class TitleBar:
         self.event_label_battery.redraw()
         self.event_label_time.redraw()
 
+
     def _redraw_with_write_wrapping(self):
         M5.Display.startWrite()
         self.redraw()
         M5.Display.endWrite()
+
+
+    # Periodic Tasks
+
+    async def update_time_indicator_loop(self):
+        self.update_time()
+
+
+    async def battery_measurement_loop(self):
+        battery_level = self._battery_monitor.determine_battery_level()
+
+
+    async def battery_display_loop(self):
+        battery_level = self._battery_monitor.get_last_battery_level()
+
+        battery_level_str = f"{str(battery_level):>3}"
+
+        self.set_battery_percentage(battery_level_str)
 
 
 # ================================
@@ -722,21 +774,48 @@ class TaskCoordinator:
 class Page:
     _ui = None
 
+    _battery_monitor = None
+
     def __init__(self, x, y, width, height):
         self._ui = UserInterface(x, y, width, height)
         self._task_coordinator = TaskCoordinator()
 
+
     def add_title_bar(self):
-        self._ui.add_title_bar()
+        # TODO: Use a single instance of BatteryMonitor
+        self._ui.add_title_bar(BatteryMonitor())
+
 
     def _render(self):
-        self.render(self._ui, self._ui.x, self._ui.y, self._ui.width, self._ui.height)
+        self.virtual_render(self._ui, self._ui.x, self._ui.y, self._ui.width, self._ui.height)
 
-    def render(self, ui, x, y, screen_width, screen_height):
-        raise NotImplementedError()
 
     def define_periodic_tasks(self):
+        self._task_coordinator.register_periodic_task(2, self.touch_event_loop)
+
+        if self._ui.title_bar:
+            self._task_coordinator.register_periodic_task(100, self._ui.title_bar.battery_measurement_loop)
+            self._task_coordinator.register_periodic_task(5000, self._ui.title_bar.battery_display_loop)
+            self._task_coordinator.register_periodic_task(1000, self._ui.title_bar.update_time_indicator_loop)
+
+        self.virtual_define_periodic_tasks(self._task_coordinator)
+
+
+    # Abstract Methods
+
+    def virtual_render(self, ui, x, y, screen_width, screen_height):
         raise NotImplementedError()
+
+    def virtual_define_periodic_tasks(self, task_coordinator):
+        raise NotImplementedError()
+
+
+    # Periodic Tasks
+
+    async def touch_event_loop(self):
+        self._ui.trigger_touch_events()
+
+        M5.update()
 
 
 class PageManager:
@@ -759,5 +838,5 @@ class PageManager:
 
         M5.Display.endWrite()
 
-        page.define_periodic_tasks(page._task_coordinator)
+        page.define_periodic_tasks()
         await page._task_coordinator.run_tasks()
